@@ -217,3 +217,16 @@ _DI = load('dias.json')
 if _DI and _DI.get('days'):
     with open(os.path.join(OUT, 'dias30.json'), 'w') as f:
         json.dump({'note': _DI.get('note', ''), 'days': _DI['days'][-30:]}, f, ensure_ascii=False, separators=(',', ':'))
+
+# resumen por meses para «Tus meses» de la app: por línea, trenes contados por tren (res) y cuántos llegaron a su hora.
+# Misma cuenta que el recuadro de 30 días: trenes = previstos − sin datos; los días viejos con late ≠ d5 pasan la diferencia a «a su hora» (como fixOkLate en la app)
+if _DI and _DI.get('days'):
+    MS = {}
+    for d in _DI['days']:
+        for g, r in (d.get('res') or {}).items():
+            ok = r.get('ok', 0) or 0
+            if r.get('late') is not None and r.get('d5') is not None and r['late'] != r['d5']: ok += r['late'] - r['d5']
+            m = MS.setdefault(d['day'][:7], {}).setdefault(g, {'days': 0, 'n': 0, 'ok': 0})
+            m['days'] += 1; m['n'] += (r.get('prev', 0) or 0) - (r.get('sd', 0) or 0); m['ok'] += ok
+    with open(os.path.join(OUT, 'meses.json'), 'w') as f:
+        json.dump({'note': 'Rodalies por meses (MonkiSoft): trenes con dato y a su hora (menos de 5 min tarde), suma de cada día', 'months': MS}, f, ensure_ascii=False, separators=(',', ':'))
