@@ -1,5 +1,5 @@
 name: Estadísticas de Rodalies
-# Foto del tiempo real de Renfe cada 15 min. Como GitHub no garantiza las tareas programadas frecuentes,
+# Foto del tiempo real de Renfe cada 15 min; entre foto y foto, tramos.py lee las posiciones cada 30 s (tiempo real de cada tramo, todas las líneas). Como GitHub no garantiza las tareas programadas frecuentes,
 # el trabajo se queda en marcha ~5 h haciendo una foto cada 15 min y, al terminar, se vuelve a lanzar solo.
 # La tarea horaria es solo de respaldo por si la cadena se corta.
 on:
@@ -9,6 +9,8 @@ on:
     paths:
       - '.github/workflows/stats.yml'
       - 'rodalies-build/stats.py'
+      - 'rodalies-build/tramos.py'
+      - 'rodalies-build/fuentes.py'
   workflow_dispatch:
 permissions:
   contents: write
@@ -22,11 +24,16 @@ jobs:
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
-      - name: Fotos cada 15 min durante unas 5 horas
+      - name: Fotos cada 15 min durante unas 5 horas (y entre foto y foto, tramos cada 30 s)
         run: |
           git config user.name "MonkiSoft"
           git config user.email "elMonoAmelio@users.noreply.github.com"
-          cp rodalies-build/stats.py /tmp/stats.py
+          cp rodalies-build/stats.py rodalies-build/fuentes.py rodalies-build/tramos.py /tmp/
+          # tramos: lo de hoy y los últimos 14 días siguen donde lo dejó la tanda anterior
+          mkdir -p /tmp/tr
+          if git fetch -q origin stats; then
+            for F in tramos_hoy.json tramos_dias.json; do git show FETCH_HEAD:$F > /tmp/tr/$F 2>/dev/null || rm -f /tmp/tr/$F; done
+          fi
           for i in $(seq 1 20); do
             mkdir -p /tmp/st && rm -f /tmp/st/*.json
             if git fetch -q origin stats; then
@@ -36,6 +43,8 @@ jobs:
               git show FETCH_HEAD:dias.json > /tmp/st/dias.json 2>/dev/null || rm -f /tmp/st/dias.json
             fi
             python3 /tmp/stats.py /tmp/st || echo "foto fallida"
+            timeout 120 python3 /tmp/tramos.py /tmp/tr publicar || echo "tramos sin publicar"
+            cp /tmp/tr/tramos.json /tmp/tr/tramos_hoy.json /tmp/tr/tramos_dias.json /tmp/st/ 2>/dev/null || true
             rm -rf /tmp/pub && mkdir /tmp/pub && cd /tmp/pub && git init -q && cp /tmp/st/*.json . \
               && git add -- *.json && git -c user.name=MonkiSoft -c user.email=elMonoAmelio@users.noreply.github.com commit -qm "Estadísticas de Rodalies" \
               && git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:stats || echo "subida fallida"
@@ -56,7 +65,16 @@ jobs:
                 if [ "$N" = "0" ]; then echo "Refresco de horarios ($2)"; GH_TOKEN="$GITHUB_TOKEN" gh workflow run rodalies.yml --ref main -R "$GITHUB_REPOSITORY" || true; fi
               fi
             done
-            if [ "$i" -lt 20 ]; then sleep 900; fi
+            # hasta la siguiente foto (15 min): dónde está cada tren cada 30 s, para el tiempo real de cada tramo
+            if [ "$i" -lt 20 ]; then
+              FIN=$(( $(date +%s) + 900 ))
+              while [ "$(date +%s)" -lt "$FIN" ]; do
+                timeout 60 python3 /tmp/tramos.py /tmp/tr leer >/dev/null 2>&1 || true
+                R=$(( FIN - $(date +%s) ))
+                if [ "$R" -gt 30 ]; then R=30; fi
+                if [ "$R" -gt 0 ]; then sleep "$R"; fi
+              done
+            fi
           done
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

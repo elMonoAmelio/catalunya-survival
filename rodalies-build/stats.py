@@ -1,17 +1,12 @@
 # Estadísticas de Rodalies (MonkiSoft): cada 15 min se toma una foto del tiempo real de Renfe
 # y se acumula en hoy.json (por línea, por estación y a lo largo del día). Al cambiar de día, hoy.json pasa a ayer.json.
-import json, os, re, sys, datetime, zoneinfo, urllib.request
+import json, os, re, sys, datetime, zoneinfo
+from fuentes import get, renfe
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else '.'
 TZ = zoneinfo.ZoneInfo('Europe/Madrid')
 now = datetime.datetime.now(TZ)
 FAM = re.compile(r'(R\d{1,2}[A-Za-z]?|RG1|RL\d|RT\d)$')
-
-
-def get(u):
-    req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json'})
-    with urllib.request.urlopen(req, timeout=25) as r:
-        return json.load(r)
 
 
 def load(name):
@@ -22,16 +17,6 @@ def load(name):
         return None
 
 
-# Renfe directo; si no responde (a veces bloquea a GitHub), a través de nuestro puente; si tampoco, vacío y se usa Rodalies
-def renfe(p):
-    for u in ('https://gtfsrt.renfe.com/' + p, 'https://rodalies.erathegameoftime.com/' + p, 'https://rodalies.jhmuyo.workers.dev/' + p):
-        try:
-            d = get(u)
-            if isinstance(d, dict) and 'entity' in d:
-                return d
-        except Exception as e:
-            print('sin respuesta', u, e)
-    return {}
 tu = renfe('trip_updates.json')
 vp = renfe('vehicle_positions.json')
 rod = lambda t: (t or '').startswith('51')
