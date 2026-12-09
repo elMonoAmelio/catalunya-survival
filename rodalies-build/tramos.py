@@ -4,16 +4,16 @@
 # Con dos salidas seguidas X → Y del mismo tren: tiempo real del tramo = salida Y − salida X, y se compara con el horario.
 #
 #   tramos.py DIR leer      una lectura (estado en DIR/tramos_estado.json, tramos de hoy en DIR/tramos_hoy.json)
-#   tramos.py DIR publicar  cierra los días acabados en DIR/tramos_dias.json (14 días) y escribe DIR/tramos.json
+#   tramos.py DIR publicar  cierra los días acabados en DIR/tramos_dias.json (45 días) y escribe DIR/tramos.json
 #
-# tramos.json: {"gen", "dias", "fuera", "lineas": {línea: trenes medidos}, "seg": {"línea:X>Y": [horario s, trenes, días, mediana real−horario s, p25, p75]}}
+# tramos.json: {"gen", "dias": {tipo: n}, "fuera", "lineas": {línea: trenes medidos}, "seg": {"línea:X>Y": [horario s, trenes, días, mediana real−horario s, p25, p75]}, "otros": {"navidad"|"festivo": {...}}}
 import json, os, re, sys, datetime, zoneinfo
 from fuentes import get, renfe
 
 TZ = zoneinfo.ZoneInfo('Europe/Madrid')
 PACK_URL = 'https://raw.githubusercontent.com/elMonoAmelio/catalunya-survival/horarios/rod_pack.json'
 MAX_HUECO = 150   # s entre dos lecturas: más, y no se sabe bien cuándo salió
-DIAS = 14
+DIAS = 45
 CAIDO_MAX = 3600   # s: un día con más de 1 h sin posiciones de Renfe en horas de servicio (boicot, corte) no cuenta
 LECTURA = 30       # s entre lecturas
 
@@ -123,6 +123,20 @@ def cuartiles(xs):
     return q(.25), q(.5), q(.75)
 
 
+# tipo de día: lo que usa la app sale solo de laborables normales (en festivos y en las vacaciones de Navidad
+# los trenes van más vacíos, paran menos y recuperan más: el margen saldría más grande que un día cualquiera)
+FESTIVOS = {'0101', '0106', '1225', '1226'}
+
+
+def tipo_dia(ymd):
+    d = datetime.date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:]))
+    if d.weekday() >= 5 or ymd[4:] in FESTIVOS:
+        return 'festivo'
+    if ymd[4:] >= '1222' or ymd[4:] <= '0107':
+        return 'navidad'
+    return 'normal'
+
+
 def resumen_dia(T):
     if T.get('caido', 0) > CAIDO_MAX:
         return {'day': T['day'], 'seg': {}, 'fuera': 'Renfe sin posiciones %d min' % (T['caido'] // 60)}
@@ -134,17 +148,9 @@ def resumen_dia(T):
     return {'day': T['day'], 'seg': seg}
 
 
-def publicar(d, ahora=None):
-    ahora = ahora or datetime.datetime.now(TZ)
-    D = rd(d, 'tramos_dias.json', {'days': []})
-    A = rd(d, 'tramos_ayer.json')
-    if A and A.get('day') and all(x['day'] != A['day'] for x in D['days']):
-        D['days'] = sorted(D['days'] + [resumen_dia(A)], key=lambda x: x['day'])[-DIAS:]
-        wr(d, 'tramos_dias.json', D)
-    A and os.remove(os.path.join(d, 'tramos_ayer.json'))
-    # por tramo: mediana de las medianas de cada día (pesadas por trenes) y su dispersión
+def junta(dias):
+    """Por tramo: mediana de las medianas de cada día (pesadas por trenes) y su dispersión."""
     acc = {}
-    dias = D['days'] + [resumen_dia(rd(d, 'tramos_hoy.json', {'day': '', 'seg': {}}))]
     for x in dias:
         for k, (s, n, med, p25, p75) in x['seg'].items():
             a = acc.setdefault(k, {'s': s, 'm': [], 'q1': [], 'q3': [], 'd': 0})
@@ -153,18 +159,32 @@ def publicar(d, ahora=None):
             a['m'] += [med] * n
             a['q1'] += [p25] * n
             a['q3'] += [p75] * n
-    seg = {k: [a['s'], len(a['m']), a['d'], cuartiles(a['m'])[1], cuartiles(a['q1'])[1], cuartiles(a['q3'])[1]] for k, a in acc.items()}
+    return {k: [a['s'], len(a['m']), a['d'], cuartiles(a['m'])[1], cuartiles(a['q1'])[1], cuartiles(a['q3'])[1]] for k, a in acc.items()}
+
+
+def publicar(d, ahora=None):
+    ahora = ahora or datetime.datetime.now(TZ)
+    D = rd(d, 'tramos_dias.json', {'days': []})
+    A = rd(d, 'tramos_ayer.json')
+    if A and A.get('day') and all(x['day'] != A['day'] for x in D['days']):
+        D['days'] = sorted(D['days'] + [resumen_dia(A)], key=lambda x: x['day'])[-DIAS:]
+        wr(d, 'tramos_dias.json', D)
+    A and os.remove(os.path.join(d, 'tramos_ayer.json'))
+    dias = [x for x in D['days'] + [resumen_dia(rd(d, 'tramos_hoy.json', {'day': '', 'seg': {}}))] if x['day']]
+    por_tipo = {t: [x for x in dias if x['seg'] and tipo_dia(x['day']) == t] for t in ('normal', 'navidad', 'festivo')}
+    seg = junta(por_tipo['normal'])
     lineas = {}
     for k, v in seg.items():
         l = k.split(':')[0]
         lineas[l] = lineas.get(l, 0) + v[1]
     wr(d, 'tramos.json', {
-        'note': 'Rodalies (MonkiSoft): tiempo real de cada tramo comparado con el horario. seg "línea:X>Y": [horario s, trenes, días, mediana real−horario s, p25, p75]. Días con más de 1 h sin posiciones de Renfe no cuentan',
+        'note': 'Rodalies (MonkiSoft): tiempo real de cada tramo comparado con el horario. seg "línea:X>Y": [horario s, trenes, días, mediana real−horario s, p25, p75], solo laborables normales; «otros»: lo mismo en festivos y en laborables de Navidad, para comparar. Días con más de 1 h sin posiciones de Renfe no cuentan',
         'gen': ahora.strftime('%Y-%m-%dT%H:%M'),
-        'dias': len([x for x in dias if x['seg']]),
+        'dias': {t: len(v) for t, v in por_tipo.items()},
         'fuera': [x['day'] + ': ' + x['fuera'] for x in dias if x.get('fuera')],
         'lineas': dict(sorted(lineas.items())),
-        'seg': seg
+        'seg': seg,
+        'otros': {t: junta(por_tipo[t]) for t in ('navidad', 'festivo')}
     })
 
 
