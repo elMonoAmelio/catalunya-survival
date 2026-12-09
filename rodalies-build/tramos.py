@@ -6,7 +6,7 @@
 #   tramos.py DIR leer      una lectura (estado en DIR/tramos_estado.json, tramos de hoy en DIR/tramos_hoy.json)
 #   tramos.py DIR publicar  cierra los días acabados en DIR/tramos_dias.json (14 días) y escribe DIR/tramos.json
 #
-# tramos.json: {"gen", "dias", "lineas": {línea: trenes medidos}, "seg": {"línea:X>Y": [horario s, trenes, mediana real−horario s, p25, p75]}}
+# tramos.json: {"gen", "dias", "fuera", "lineas": {línea: trenes medidos}, "seg": {"línea:X>Y": [horario s, trenes, días, mediana real−horario s, p25, p75]}}
 import json, os, re, sys, datetime, zoneinfo
 from fuentes import get, renfe
 
@@ -14,6 +14,8 @@ TZ = zoneinfo.ZoneInfo('Europe/Madrid')
 PACK_URL = 'https://raw.githubusercontent.com/elMonoAmelio/catalunya-survival/horarios/rod_pack.json'
 MAX_HUECO = 150   # s entre dos lecturas: más, y no se sabe bien cuándo salió
 DIAS = 14
+CAIDO_MAX = 3600   # s: un día con más de 1 h sin posiciones de Renfe en horas de servicio (boicot, corte) no cuenta
+LECTURA = 30       # s entre lecturas
 
 
 def rd(d, n, x=None):
@@ -48,7 +50,8 @@ def horario(d, ymd):
 
 
 def apunta(T, linea, x, y, real, plan):
-    if 0 < real < 3 * 3600 and plan > 0:
+    # tramos imposibles fuera: Renfe a veces deja la posición quieta con la hora al día (4/12, Sant Adrià) y luego el tren «salta»
+    if plan > 0 and plan / 2 <= real <= 2 * plan + 600:
         s = T['seg'].setdefault(linea + ':' + x + '>' + y, {'p': [], 'd': []})
         s['p'].append(plan)
         s['d'].append(round(real - plan))
@@ -65,8 +68,13 @@ def leer(d, vp=None, ahora=None):
     T = rd(d, 'tramos_hoy.json', {})
     if T.get('day') != ymd:
         T.get('day') and wr(d, 'tramos_ayer.json', T)   # se cierra al publicar
-        T = {'day': ymd, 'seg': {}, 'sin_horario': {}}
+        T = {'day': ymd, 'seg': {}, 'sin_horario': {}, 'caido': 0}
     medianoche = ahora.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    # Renfe sin posiciones de Rodalies mientras el horario tiene 6 trenes o más circulando (misma regla que la app): tiempo caído del día
+    t = ahora.timestamp() - medianoche
+    if not any(((e.get('vehicle') or {}).get('trip') or {}).get('tripId', '').startswith('51') for e in vp.get('entity', [])) \
+            and sum(1 for _, _, sale, llega in H.values() if sale[0] <= t <= llega) >= 6:
+        T['caido'] = T.get('caido', 0) + LECTURA
     vistos = set()
     for e in vp.get('entity', []):
         v = e.get('vehicle') or {}
@@ -116,6 +124,8 @@ def cuartiles(xs):
 
 
 def resumen_dia(T):
+    if T.get('caido', 0) > CAIDO_MAX:
+        return {'day': T['day'], 'seg': {}, 'fuera': 'Renfe sin posiciones %d min' % (T['caido'] // 60)}
     seg = {}
     for k, s in T.get('seg', {}).items():
         if s['d']:
@@ -137,20 +147,22 @@ def publicar(d, ahora=None):
     dias = D['days'] + [resumen_dia(rd(d, 'tramos_hoy.json', {'day': '', 'seg': {}}))]
     for x in dias:
         for k, (s, n, med, p25, p75) in x['seg'].items():
-            a = acc.setdefault(k, {'s': s, 'm': [], 'q1': [], 'q3': []})
+            a = acc.setdefault(k, {'s': s, 'm': [], 'q1': [], 'q3': [], 'd': 0})
             a['s'] = s
+            a['d'] += 1
             a['m'] += [med] * n
             a['q1'] += [p25] * n
             a['q3'] += [p75] * n
-    seg = {k: [a['s'], len(a['m']), cuartiles(a['m'])[1], cuartiles(a['q1'])[1], cuartiles(a['q3'])[1]] for k, a in acc.items()}
+    seg = {k: [a['s'], len(a['m']), a['d'], cuartiles(a['m'])[1], cuartiles(a['q1'])[1], cuartiles(a['q3'])[1]] for k, a in acc.items()}
     lineas = {}
     for k, v in seg.items():
         l = k.split(':')[0]
         lineas[l] = lineas.get(l, 0) + v[1]
     wr(d, 'tramos.json', {
-        'note': 'Rodalies (MonkiSoft): tiempo real de cada tramo comparado con el horario. seg "línea:X>Y": [horario s, trenes, mediana real−horario s, p25, p75]',
+        'note': 'Rodalies (MonkiSoft): tiempo real de cada tramo comparado con el horario. seg "línea:X>Y": [horario s, trenes, días, mediana real−horario s, p25, p75]. Días con más de 1 h sin posiciones de Renfe no cuentan',
         'gen': ahora.strftime('%Y-%m-%dT%H:%M'),
         'dias': len([x for x in dias if x['seg']]),
+        'fuera': [x['day'] + ': ' + x['fuera'] for x in dias if x.get('fuera')],
         'lineas': dict(sorted(lineas.items())),
         'seg': seg
     })
