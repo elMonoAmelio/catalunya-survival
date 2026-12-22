@@ -60,6 +60,11 @@ def retraso(tid, su):
     return max(0, math.floor(d + .5)) * 60
 
 
+# ¿sigue sin salir un tren con más de 1 h de retraso? dl = retraso, late = minutos desde su hora de salida (la misma regla que la app y el puente)
+def sin_salir(dl, late):
+    return dl > 60 and late > 60 and late - dl < 2
+
+
 tu = renfe('trip_updates.json')
 vp = renfe('vehicle_positions.json')
 rod = lambda t: (t or '').startswith('51')
@@ -81,12 +86,13 @@ for e in tu.get('entity', []):
     if stu and stu[0].get('stopId'):
         nxt[tid] = stu[0]['stopId']
 
-running = []
+running, viejas = [], set()   # viejas: posición de hace 5 min o más, no dice dónde está ahora (como en la app y el puente)
 for e in vp.get('entity', []):
     v = e.get('vehicle') or {}
     tid = (v.get('trip') or {}).get('tripId', '')
     if rod(tid) and v.get('position'):
         running.append((tid, v.get('stopId') or ''))
+        if now.timestamp() - int(v.get('timestamp') or 0) >= 300: viejas.add(tid)
 
 # ---- si Renfe no da posiciones, segunda fuente: Rodalies (salidas de estaciones repartidas por todas las líneas) ----
 SRC = 'renfe'
@@ -134,7 +140,7 @@ if not H or H.get('day') != day:
         for sn in H['snaps']:
             for t in sn.get('r', []):
                 m = re.match(r'^\d+[A-Z](\d+)', t)
-                if m: obs.setdefault(m.group(1), []).append(max(0, sn.get('d', {}).get(t, 0)) / 60)
+                if m and t not in sn.get('s', []): obs.setdefault(m.group(1), []).append(max(0, sn.get('d', {}).get(t, 0)) / 60)
         tr = {k: round(sorted(v)[len(v) // 2]) for k, v in obs.items()}   # retraso típico del tren ese día (mediana de las fotos)
         cx = sorted({m.group(1) for sn in H['snaps'] for t in sn.get('x', []) for m in [re.match(r'^\d+[A-Z](\d+)', t)] if m})   # trenes cancelados ese día (por número)
         if tr or cx: HI['days'] = [x for x in HI['days'] if x['day'] != H['day']] + [dict({'day': H['day'], 'tr': tr}, **({'cx': cx} if cx else {}))]
@@ -160,16 +166,26 @@ if not H or H.get('day') != day:
 H['note'] = 'Foto cada 15 min del tiempo real de Renfe. Solo cuentan los trenes con dato de retraso.'
 # solo cuentan los trenes de los que Renfe publica retraso (los demás se apuntan aparte, sin suponer que van en hora)
 nd = sum(1 for t, _ in running if t not in delay)
-running = [(t, s) for t, s in running if t in delay]
+vistos = running = [(t, s) for t, s in running if t in delay]
+# los que llevan más de 1 h sin salir de su origen se apuntan (s) pero no cuentan en medias ni máximos: su retraso solo es el reloj
+# (con el tren en su origen, el retraso es esa espera aunque Renfe diga 0, como en la app y el puente)
+def quieto(t, s):
+    if t not in HOR['t']: return False
+    t0, pat = HOR['t'][t]; P = HOR['pats'][pat]
+    late = (now.hour * 60 + now.minute + now.second / 60 - t0 - P['s'] + 720) % 1440 - 720
+    return sin_salir(max(delay[t] / 60, late if s == P['o'] and t not in viejas else 0), late)
+quietos = sorted(t for t, s in running if quieto(t, s))
+running = [(t, s) for t, s in running if t not in quietos]
 n = len(running)
 ds = [max(0, delay[t]) for t, _ in running]
 ok = sum(1 for d in ds if d < 300)
 snap = {'t': now.strftime('%H:%M'), 'n': n, 'ok': ok, 'd5': sum(1 for d in ds if d >= 300),
         'avg': round(sum(ds) / n / 60, 2) if n else 0, 'cx': len(cancel), 'nd': nd}
 # para el modo «repasar el día»: retraso de cada tren en esa foto (segundos) y cancelados
-snap['d'] = {t: delay[t] for t, _ in running if delay[t]}
+snap['d'] = {t: delay[t] for t, _ in vistos if delay[t]}
 snap['x'] = sorted(cancel)
-snap['r'] = sorted(t for t, _ in running)
+snap['r'] = sorted(t for t, _ in vistos)
+if quietos: snap['s'] = quietos
 snap['src'] = SRC   # de dónde salen las posiciones de esta foto   # trenes con posición: sirve para comprobar después si los «sin señal» pasaron
 H['snaps'].append(snap)
 
@@ -203,7 +219,7 @@ if PK and day.replace('-', '') in PK.get('days', []):
         if t[0] != k: continue
         st, tt = PK['pats'][t[1]][0], PK['pats'][t[1]][1]
         trips[PK['tids'][i]] = (str(t[4]), PK['routes'][t[2]][0], t[3] + tt[1], t[3] + tt[-2], sid[st[0]])
-    for t, s0 in [(t, s) for t, s in running]:
+    for t, s0 in vistos:
         if t not in trips: continue
         num, fam, dep, end, org = trips[t]
         d = max(0, delay.get(t, 0))
@@ -212,6 +228,7 @@ if PK and day.replace('-', '') in PK.get('days', []):
     for t in cancel:
         if t in trips: o = TR.setdefault(trips[t][0], [trips[t][1], 0, 0]); o[2] = 1
     R = {}; RH = {}
+    parado = {t: t in sn.get('s', []) for sn in H['snaps'] for t in sn.get('r', [])}   # en su última foto seguía sin salir: no circuló
     # fotos con datos (Renfe o Rodalies): un tren no visto mientras NO había datos no se sabe si circuló → «sin datos», fuera del %
     good = []
     for sn in H['snaps']:
@@ -223,6 +240,7 @@ if PK and day.replace('-', '') in PK.get('days', []):
         hr = RH.setdefault(fam, {}).setdefault(str(min(23, end // 60)), [0, 0, 0])   # por hora de llegada: [con dato, a su hora, sin datos]
         o = TR.get(num)
         if o and o[2]: r['cx'] += 1; hr[0] += 1
+        elif parado.get(t): r['nv'] += 1; hr[0] += 1
         elif not o:
             if any(dep <= g <= end for g in good): r['nv'] += 1; hr[0] += 1   # había datos y Renfe no lo vio circular
             else: r['sd'] += 1; hr[2] += 1
