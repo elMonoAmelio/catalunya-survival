@@ -1,6 +1,6 @@
 # Estadísticas de Rodalies (MonkiSoft): cada 15 min se toma una foto del tiempo real de Renfe
 # y se acumula en hoy.json (por línea, por estación y a lo largo del día). Al cambiar de día, hoy.json pasa a ayer.json.
-import json, os, re, sys, datetime, zoneinfo
+import json, math, os, re, sys, time, datetime, zoneinfo
 from fuentes import get, renfe
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else '.'
@@ -18,15 +18,18 @@ def load(name):
 
 
 PACK_URL = 'https://raw.githubusercontent.com/elMonoAmelio/catalunya-survival/horarios/rod_pack.json'
-try:
-    PK = get(PACK_URL)
-except Exception as e:
-    print('sin horario', e); PK = None
+PK = None
+for _ in range(3):
+    try:
+        PK = get(PACK_URL); break
+    except Exception as e:
+        print('sin horario', e); time.sleep(10)
 
 
 def horario():
     # hora prevista (min del día de servicio) de llegada de los trenes de hoy y de ayer (los de madrugada):
-    # t: tripId → [salida, recorrido]; pats: recorrido → {id de parada: min desde la salida}
+    # t: tripId → [salida, recorrido]; pats: recorrido → o: parada de origen, s: min de salida,
+    # p: {id de parada: min de llegada}. Una parada por la que pasa dos veces no va en p: no se sabe a cuál de las dos se refiere Renfe
     out = {'day': now.strftime('%Y%m%d'), 'pats': [], 't': {}}
     if not PK or out['day'] not in PK['days']: return out
     k = PK['days'].index(out['day']); idx = {}
@@ -35,7 +38,8 @@ def horario():
         if t[1] not in idx:
             st, tt = PK['pats'][t[1]][0], PK['pats'][t[1]][1]
             idx[t[1]] = len(out['pats'])
-            out['pats'].append({PK['stops'][x][3]: tt[2 * j] for j, x in reversed(list(enumerate(st)))})
+            ids = [PK['stops'][x][3] for x in st]
+            out['pats'].append({'o': ids[0], 's': tt[1], 'p': {x: tt[2 * j] for j, x in enumerate(ids) if ids.count(x) == 1}})
         out['t'][PK['tids'][i]] = [t[3], idx[t[1]]]
     return out
 
@@ -45,15 +49,15 @@ HOR = horario()
 
 def retraso(tid, su):
     # desde el 18/12/2026 (13:00) Renfe ya no publica el retraso («delay»), solo la hora de llegada a la siguiente parada:
-    # retraso = esa hora − la del horario. En minutos enteros, como lo daba Renfe. None si no se puede saber
+    # retraso = esa hora − la del horario. En minutos enteros y nunca negativo, como lo daba Renfe. None si no se puede saber
     x = su.get('arrival') or su.get('departure') or {}
     if x.get('delay') is not None: return int(x['delay'])
     t0, pat = HOR['t'].get(tid) or (None, None)
-    paso = HOR['pats'][pat].get(su.get('stopId')) if t0 is not None else None
+    paso = HOR['pats'][pat]['p'].get(su.get('stopId')) if t0 is not None else None
     if paso is None or not int(x.get('time') or 0): return None
     h = datetime.datetime.fromtimestamp(int(x['time']), TZ)
     d = (h.hour * 60 + h.minute + h.second / 60 - t0 - paso + 720) % 1440 - 720
-    return round(d) * 60
+    return max(0, math.floor(d + .5)) * 60
 
 
 tu = renfe('trip_updates.json')
