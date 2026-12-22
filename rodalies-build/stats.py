@@ -25,15 +25,18 @@ except Exception as e:
 
 
 def horario():
-    # hora prevista (min del día de servicio) de llegada de cada tren de hoy y de ayer (los de madrugada) a cada parada: tripId → {id de parada: min}
-    out = {}
-    ymd = now.strftime('%Y%m%d')
-    if not PK or ymd not in PK['days']: return out
-    k = PK['days'].index(ymd)
+    # hora prevista (min del día de servicio) de llegada de los trenes de hoy y de ayer (los de madrugada):
+    # t: tripId → [salida, recorrido]; pats: recorrido → {id de parada: min desde la salida}
+    out = {'day': now.strftime('%Y%m%d'), 'pats': [], 't': {}}
+    if not PK or out['day'] not in PK['days']: return out
+    k = PK['days'].index(out['day']); idx = {}
     for i, t in enumerate(PK['trips']):
         if t[0] not in (k, k - 1): continue
-        st, tt = PK['pats'][t[1]][0], PK['pats'][t[1]][1]
-        out[PK['tids'][i]] = {PK['stops'][x][3]: t[3] + tt[2 * j] for j, x in reversed(list(enumerate(st)))}
+        if t[1] not in idx:
+            st, tt = PK['pats'][t[1]][0], PK['pats'][t[1]][1]
+            idx[t[1]] = len(out['pats'])
+            out['pats'].append({PK['stops'][x][3]: tt[2 * j] for j, x in reversed(list(enumerate(st)))})
+        out['t'][PK['tids'][i]] = [t[3], idx[t[1]]]
     return out
 
 
@@ -45,10 +48,11 @@ def retraso(tid, su):
     # retraso = esa hora − la del horario. En minutos enteros, como lo daba Renfe. None si no se puede saber
     x = su.get('arrival') or su.get('departure') or {}
     if x.get('delay') is not None: return int(x['delay'])
-    plan = HOR.get(tid, {}).get(su.get('stopId'))
-    if plan is None or not int(x.get('time') or 0): return None
+    t0, pat = HOR['t'].get(tid) or (None, None)
+    paso = HOR['pats'][pat].get(su.get('stopId')) if t0 is not None else None
+    if paso is None or not int(x.get('time') or 0): return None
     h = datetime.datetime.fromtimestamp(int(x['time']), TZ)
-    d = (h.hour * 60 + h.minute + h.second / 60 - plan + 720) % 1440 - 720
+    d = (h.hour * 60 + h.minute + h.second / 60 - t0 - paso + 720) % 1440 - 720
     return round(d) * 60
 
 
@@ -223,6 +227,9 @@ if PK and day.replace('-', '') in PK.get('days', []):
     H['res'] = R; H['resh'] = RH
     H['note2'] = 'res: trenes del horario que ya debían haber terminado; ok = siempre menos de 5 min; late = 5 min o más alguna vez (hasta el 16/11/2026 el corte era 3 min); nv = nunca visto circular habiendo datos; sd = sin datos de Renfe mientras debía circular (no cuenta en el %); cx = cancelado; ds/dn = suma (s) y número de trenes vistos, con el mayor retraso de cada uno (retraso medio por tren); resh = lo mismo por hora de llegada [con dato, a su hora, sin datos].'
 H['upd'] = now.isoformat(timespec='minutes')
+if HOR['t']:   # para el puente de Cloudflare, que calcula el retraso con la misma regla
+    with open(os.path.join(OUT, 'llegadas.json'), 'w') as f:
+        json.dump(HOR, f, separators=(',', ':'))
 with open(os.path.join(OUT, 'hoy.json'), 'w') as f:
     json.dump(H, f, ensure_ascii=False, separators=(',', ':'))
 print('ok', snap)
