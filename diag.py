@@ -1,16 +1,18 @@
-import json,urllib.request,collections
-U={'renfe':'https://gtfsrt.renfe.com/','puente1':'https://rodalies.erathegameoftime.com/','puente2':'https://rodalies.jhmuyo.workers.dev/'}
-for k,b in U.items():
-    for p in('trip_updates.json','vehicle_positions.json'):
-        try:
-            r=urllib.request.urlopen(urllib.request.Request(b+p,headers={'User-Agent':'Mozilla/5.0','Accept':'application/json'}),timeout=25); d=json.load(r)
-        except Exception as e: print('##',k,p,'ERROR',e); continue
-        E=[e for e in d.get('entity',[]) if '"51' in json.dumps(e)]
-        print('##',k,p,'total',len(d.get('entity',[])),'rodalies',len(E),'cab',json.dumps(d.get('header')))
-        if p[0]=='t':
-            sh=collections.Counter()
-            for e in E:
-                u=e.get('tripUpdate') or {}; s=(u.get('stopTimeUpdate') or [{}])[0]
-                sh[(tuple(sorted(u)),tuple(sorted(s)),tuple(sorted(s.get('arrival') or {})),tuple(sorted(s.get('departure') or {})),(u.get('trip') or {}).get('scheduleRelationship'),len(u.get('stopTimeUpdate') or []))]+=1
-            for a,n in sh.most_common(12): print('  ',n,a)
-        for e in E[:3]+[e for e in E if '25' in e.get('id','')][:3]: print('   EJ',json.dumps(e)[:700])
+import json,urllib.request
+def g(u):
+    try: return json.load(urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0','Accept':'application/json'}),timeout=25))
+    except Exception as e: return {'err':str(e)}
+B='https://gtfsrt.renfe.com/'
+tu,vp=g(B+'trip_updates.json'),g(B+'vehicle_positions.json')
+print('@@TS',tu.get('header',{}).get('timestamp'))
+for e in tu['entity']:
+    u=e['tripUpdate']; t=u['trip']['tripId']
+    if t.startswith('51') and u.get('stopTimeUpdate'):
+        s=u['stopTimeUpdate'][0]; print('@@T',t,s['stopId'],(s.get('arrival') or s.get('departure') or {}).get('time'),u['trip']['scheduleRelationship'])
+for e in vp['entity']:
+    v=e['vehicle']; t=v['trip']['tripId']
+    if t.startswith('51'): print('@@V',t,v.get('stopId'),v['currentStatus'],v['timestamp'])
+for s in('79410','79009','71801','78805'):
+    d=g('https://serveisgrs.rodalies.gencat.cat/api/departures?lang=es&fullResponse=true&stationId='+s)
+    if d.get('trains'): print('@@K',json.dumps(d['trains'][0])[:1200])
+    for x in d.get('trains') or []: print('@@G',s,x.get('commercialNumber') or x.get('technicalNumber'),x.get('delay'),x.get('departureDateHour'),x.get('departureDateHourSelectedStation'),(x.get('nextStation') or {}).get('id'))
