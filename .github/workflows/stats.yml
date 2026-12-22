@@ -36,11 +36,17 @@ jobs:
           fi
           for i in $(seq 1 20); do
             mkdir -p /tmp/st && rm -f /tmp/st/*.json
-            if git fetch -q origin stats; then
+            # sin el historial no se publica nada: el 18/12/2026 falló la conexión un momento y se subió encima un historial vacío
+            BIEN=0
+            for r in 1 2 3 4 5; do if git fetch -q origin stats; then BIEN=1; break; fi; sleep 20; done
+            if [ "$BIEN" = 1 ]; then
               git show FETCH_HEAD:hoy.json > /tmp/st/hoy.json 2>/dev/null || rm -f /tmp/st/hoy.json
               git show FETCH_HEAD:ayer.json > /tmp/st/ayer.json 2>/dev/null || rm -f /tmp/st/ayer.json
               git show FETCH_HEAD:hist.json > /tmp/st/hist.json 2>/dev/null || rm -f /tmp/st/hist.json
               git show FETCH_HEAD:dias.json > /tmp/st/dias.json 2>/dev/null || rm -f /tmp/st/dias.json
+            fi
+            if ! python3 -c "import json;json.load(open('/tmp/st/hoy.json'));json.load(open('/tmp/st/dias.json'));json.load(open('/tmp/st/hist.json'))"; then
+              echo "sin historial: esta foto no se publica"; sleep 300; continue
             fi
             python3 /tmp/stats.py /tmp/st || echo "foto fallida"
             timeout 120 python3 /tmp/tramos.py /tmp/tr publicar || echo "tramos sin publicar"

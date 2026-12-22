@@ -17,6 +17,41 @@ def load(name):
         return None
 
 
+PACK_URL = 'https://raw.githubusercontent.com/elMonoAmelio/catalunya-survival/horarios/rod_pack.json'
+try:
+    PK = get(PACK_URL)
+except Exception as e:
+    print('sin horario', e); PK = None
+
+
+def horario():
+    # hora prevista (min del día de servicio) de llegada de cada tren de hoy y de ayer (los de madrugada) a cada parada: tripId → {id de parada: min}
+    out = {}
+    ymd = now.strftime('%Y%m%d')
+    if not PK or ymd not in PK['days']: return out
+    k = PK['days'].index(ymd)
+    for i, t in enumerate(PK['trips']):
+        if t[0] not in (k, k - 1): continue
+        st, tt = PK['pats'][t[1]][0], PK['pats'][t[1]][1]
+        out[PK['tids'][i]] = {PK['stops'][x][3]: t[3] + tt[2 * j] for j, x in reversed(list(enumerate(st)))}
+    return out
+
+
+HOR = horario()
+
+
+def retraso(tid, su):
+    # desde el 18/12/2026 (13:00) Renfe ya no publica el retraso («delay»), solo la hora de llegada a la siguiente parada:
+    # retraso = esa hora − la del horario. En minutos enteros, como lo daba Renfe. None si no se puede saber
+    x = su.get('arrival') or su.get('departure') or {}
+    if x.get('delay') is not None: return int(x['delay'])
+    plan = HOR.get(tid, {}).get(su.get('stopId'))
+    if plan is None or not int(x.get('time') or 0): return None
+    h = datetime.datetime.fromtimestamp(int(x['time']), TZ)
+    d = (h.hour * 60 + h.minute + h.second / 60 - plan + 720) % 1440 - 720
+    return round(d) * 60
+
+
 tu = renfe('trip_updates.json')
 vp = renfe('vehicle_positions.json')
 rod = lambda t: (t or '').startswith('51')
@@ -30,7 +65,7 @@ for e in tu.get('entity', []):
     stu = u.get('stopTimeUpdate') or []
     d = u.get('delay')
     if d is None and stu:
-        d = ((stu[0].get('arrival') or stu[0].get('departure')) or {}).get('delay')
+        d = retraso(tid, stu[0])
     if (u.get('trip') or {}).get('scheduleRelationship') == 'CANCELED':
         cancel.add(tid)
     if d is not None:
@@ -50,9 +85,8 @@ SRC = 'renfe'
 HUBS = ['65400','65405','65411','71105','71201','71207','71210','71211','71303','71400','71401','71500','71600','71700','71801','72208','72209','72305','72400','72503','73100','77102','77110','77301','77306','77310','78400','78408','78500','78503','78600','78700','78800','78805','79009','79100','79103','79106','79200','79302','79314','79315','79400','79600']   # cubren todas las líneas (menos de 50 min entre una y otra)
 if not running:
     try:
-        PK0 = get('https://raw.githubusercontent.com/elMonoAmelio/catalunya-survival/horarios/rod_pack.json')
-        k0 = PK0['days'].index(now.strftime('%Y%m%d'))
-        bynum = {str(t[4]): PK0['tids'][i] for i, t in enumerate(PK0['trips']) if t[0] == k0}
+        k0 = PK['days'].index(now.strftime('%Y%m%d'))
+        bynum = {str(t[4]): PK['tids'][i] for i, t in enumerate(PK['trips']) if t[0] == k0}
     except Exception:
         bynum = {}
     seen = {}
@@ -142,10 +176,6 @@ for (t, sid), d in zip(running, ds):
         S['n'] += 1; S['sum'] += d; S['max'] = max(S['max'], d); S['d5'] += d >= 300
 # ---- por TRENES del horario (no por fotos): cada tren cuenta una vez, con el mayor retraso que llevó ----
 # base = trenes de hoy que ya deberían haber terminado su viaje (hora de llegada al final + 15 min)
-try:
-    PK = get('https://raw.githubusercontent.com/elMonoAmelio/catalunya-survival/horarios/rod_pack.json')
-except Exception:
-    PK = None
 TR = H.setdefault('tr', {})   # número → [línea, mayor retraso en s, cancelado 0/1]
 if not H.get('trb'):   # primera vez hoy con este cálculo: se rellena con las fotos ya tomadas
     for sn in H['snaps']:
