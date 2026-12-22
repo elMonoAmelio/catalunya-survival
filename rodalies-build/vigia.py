@@ -7,6 +7,7 @@ from fuentes import get
 TZ = zoneinfo.ZoneInfo('Europe/Madrid')
 RENFE = 'https://gtfsrt.renfe.com/'
 RODALIES = 'https://serveisgrs.rodalies.gencat.cat/api/'
+PUENTE = 'https://rodalies.jhmuyo.workers.dev/estado.json'
 RAMA = 'https://raw.githubusercontent.com/elMonoAmelio/catalunya-survival/'
 MIN = 20          # con menos trenes (madrugada) no se compara nada
 SEGUIDAS = 2      # pasadas seguidas con el mismo cambio antes de avisar: un fallo suelto no molesta
@@ -66,7 +67,7 @@ def lee():
 
 
 def propio(ahora):
-    """Lo nuestro: horario del día y fotos de las estadísticas. Devuelve problemas, líneas y estaciones."""
+    """Lo nuestro: horario del día, fotos de las estadísticas y puente de Cloudflare. Devuelve problemas, líneas y estaciones."""
     out, red, ymd = {}, None, ahora.strftime('%Y%m%d')
     try:
         P = get(RAMA + 'horarios/rod_pack.json')
@@ -85,6 +86,12 @@ def propio(ahora):
             out['retrasos'] = ('Ningún tren lleva retraso conocido', 'Renfe sitúa los trenes, pero no se puede saber el retraso de ninguno en las 3 últimas fotos. Pasó el 18/12/2026.')
     except Exception as e:
         out['fotos'] = ('No se pueden leer las estadísticas', str(e)[:200])
+    try:
+        e = get(PUENTE)['est']
+        viejo = ahora.timestamp() / 60 - e['at'] / 6e4
+        if viejo > 15: out['puente'] = ('El puente de Cloudflare no actualiza el estado de las líneas', f'El último cálculo es de hace {viejo:.0f} min. Puede haber pasado el límite de CPU del plan gratuito: mirar rodalies › Métricas.')
+    except Exception as e:
+        out['puente'] = ('El puente de Cloudflare no responde', f'{type(e).__name__}: {e}'[:200])
     return out, red, tids
 
 
@@ -136,5 +143,6 @@ if __name__ == '__main__':
     E['visto'] = ahora.isoformat(timespec='minutes')
     for n, o in ((ruta, E), ('avisos.json', nuevos), ('resueltos.json', res)):
         with open(n, 'w') as f: json.dump(o, f, ensure_ascii=False, indent=1)
+    print('puente:', prop.get('puente', 'bien'))
     print({n: len(r) for n, r in F.items()}, 'sin respuesta:', mal, 'propio:', prop)
     print('en observación:', E['seguidas'], 'avisos:', [a['titulo'] for a in nuevos], 'resueltos:', res)
