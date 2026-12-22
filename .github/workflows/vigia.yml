@@ -11,7 +11,8 @@ on:
         type: boolean
         default: false
   push:
-    paths: ['.github/workflows/vigia.yml', 'rodalies-build/vigia.py']
+    branches: [main]
+    paths: ['.github/workflows/vigia.yml', 'rodalies-build/vigia*.py']
 permissions:
   contents: write
   issues: write
@@ -20,7 +21,7 @@ concurrency:
 jobs:
   mira:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -37,26 +38,7 @@ jobs:
           fi
           python3 "$GITHUB_WORKSPACE/rodalies-build/vigia.py" estado.json
       - name: Avisar
-        run: |
-          cd /tmp/v
-          python3 - <<'PY'
-          import json, os, subprocess
-          gh = lambda *a: subprocess.run(('gh',) + a, check=True, capture_output=True, text=True).stdout
-          marca = lambda c: f'<!-- vigia:{c} -->'
-          ab = json.loads(gh('issue', 'list', '--state', 'open', '--limit', '200', '--json', 'number,body'))
-          av, res = json.load(open('avisos.json')), json.load(open('resueltos.json'))
-          pie = marca('\n'.join(a['clave'] for a in av))
-          if av and not any(pie in i['body'] for i in ab):
-              t = av[0]['titulo'] if len(av) == 1 else f"{len(av)} cambios en los datos de Renfe o Rodalies"
-              b = '\n'.join(f"- **{a['titulo']}**. {a['texto']}" for a in av) + '\n\n' + pie
-              gh('issue', 'create', '--title', t, '--body', b, '--assignee', os.environ['GITHUB_REPOSITORY_OWNER'])
-          abiertas = json.load(open('estado.json'))['avisados']
-          for i in ab:
-              if '<!-- vigia:' not in i['body']: continue
-              cl = i['body'].split('<!-- vigia:')[1].split(' -->')[0].split('\n')
-              if any(c in res for c in cl) and not any(c in abiertas for c in cl):
-                  gh('issue', 'close', str(i['number']), '--comment', 'Ha vuelto a la normalidad.')
-          PY
+        run: python3 rodalies-build/vigia_avisa.py /tmp/v
       - name: Aviso de prueba
         if: inputs.prueba
         run: gh issue create --title "Prueba del vigía de Renfe" --body "Si te ha llegado este correo, los avisos funcionan. Puedes cerrar esta incidencia." --assignee "$GITHUB_REPOSITORY_OWNER"

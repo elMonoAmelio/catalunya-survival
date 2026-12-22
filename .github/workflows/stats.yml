@@ -15,6 +15,7 @@ on:
 permissions:
   contents: write
   actions: write
+  issues: write
 concurrency:
   group: stats
   cancel-in-progress: false
@@ -74,6 +75,14 @@ jobs:
                 if [ "$N" = "0" ]; then echo "Refresco de horarios ($2)"; GH_TOKEN="$GITHUB_TOKEN" gh workflow run rodalies.yml --ref main -R "$GITHUB_REPOSITORY" || true; fi
               fi
             done
+            # el vigía (vigia.yml) avisa de los cambios de Renfe; si es él quien se para, se avisa desde aquí
+            if [ $((i % 4)) = 1 ] && git fetch -q --depth=1 origin vigia && git show FETCH_HEAD:estado.json > /tmp/vigia.json; then
+              T="El vigía de Renfe se ha parado"
+              if python3 -c "import json,sys,datetime as d;v=d.datetime.fromisoformat(json.load(open('/tmp/vigia.json'))['visto']);sys.exit(d.datetime.now(d.timezone.utc)-v<d.timedelta(hours=4))"; then
+                N=$(GH_TOKEN="$GITHUB_TOKEN" gh issue list -R "$GITHUB_REPOSITORY" --app github-actions --state open --json title -q "[.[]|select(.title==\"$T\")]|length" || echo 1)
+                if [ "$N" = 0 ]; then GH_TOKEN="$GITHUB_TOKEN" gh issue create -R "$GITHUB_REPOSITORY" --title "$T" --body "Lleva más de 4 horas sin mirar los datos de Renfe. Mirar la pestaña Actions." --assignee "$GITHUB_REPOSITORY_OWNER" || true; fi
+              fi
+            fi
             # hasta la siguiente foto (15 min): dónde está cada tren cada 30 s, para el tiempo real de cada tramo
             if [ "$i" -lt 20 ]; then
               FIN=$(( $(date +%s) + 900 ))
