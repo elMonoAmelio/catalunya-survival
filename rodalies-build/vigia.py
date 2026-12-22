@@ -50,7 +50,7 @@ def compara(nombre, base, regs, avisados):
         b = base.get(c)
         if b is None and ('=' in c or a >= .2 and a * len(regs) >= 3) or b is not None and b < .2 and a >= .8:
             out[f'{nombre}|nuevo|{c}'] = (f'{nombre}: aparece «{c}»', f'Lo llevaban el {b or 0:.0%} de los registros y ahora el {a:.0%}.')
-        elif b is None or b < .2: base[c] = max(b or 0, a)   # raro: se apunta sin avisar
+        elif b is None or b < .2: base[c] = max(b or 0, min(a, .19))   # raro: se apunta sin avisar, y sin pasar nunca por habitual
     return out
 
 
@@ -157,20 +157,22 @@ def revisa(E, F, mal, prop, mirado, red, tids, circulan, ahora):
     for c, f in list(av.items()):
         dias = (ahora - datetime.datetime.fromisoformat(f)).days
         nuevo, falta = '|nuevo|' in c, '|falta|' in c
-        if nuevo and dias >= DIAS_NUEVO or falta and dias >= DIAS_FALTA:
-            asume(E, F, red, c); res.append([c, 'Llevaba días igual: se da por habitual.'])
-        elif c not in vis and fuente(c) in ok: res.append([c, 'Ha vuelto a como estaba antes.' if nuevo else 'Ha vuelto a la normalidad.'])
+        if fuente(c) in ok and (nuevo and dias >= DIAS_NUEVO or falta and dias >= DIAS_FALTA):
+            asume(E, F, c); res.append([c, 'Llevaba días igual: se da por habitual.'])
+        elif c not in vis and fuente(c) in ok:
+            if nuevo and c[0] != 'r': E['base'][c.split('|')[0]].setdefault(c.split('|', 2)[2], .01)   # ya visto: si va y viene, no avisa cada vez
+            res.append([c, 'Ha vuelto a como estaba antes.' if nuevo else 'Ha vuelto a la normalidad.'])
     for c, _ in res: del av[c]; seg.pop(c, None)
     E['seguidas'], E['visto'] = seg, ahora.isoformat(timespec='minutes')
     return nuevos, res
 
 
-def asume(E, F, red, clave):
+def asume(E, F, clave):
     """Un cambio que se queda pasa a ser lo habitual."""
     n, tipo, c = clave.split('|', 2)
     if n == 'red':
-        k = c.split('|')[0]
-        if red: E['servicio'][k] = red[k]
+        k, x = c.split('|')
+        E['servicio'][k] = sorted(set(E['servicio'][k]) | {x} if tipo == 'nuevo' else set(E['servicio'][k]) - {x})
     elif F.get(n): E['base'][n][c] = parte(F[n]).get(c, 0)
 
 

@@ -78,7 +78,7 @@ jobs:
             # el vigía (vigia.yml) avisa de los cambios de Renfe; si es él quien se para, se avisa desde aquí
             if [ $((i % 4)) = 1 ] && git fetch -q --depth=1 origin vigia && git show FETCH_HEAD:estado.json > /tmp/vigia.json; then
               T="El vigía de Renfe se ha parado"
-              if python3 -c "import json,sys,datetime as d;v=d.datetime.fromisoformat(json.load(open('/tmp/vigia.json'))['visto']);sys.exit(d.datetime.now(d.timezone.utc)-v<d.timedelta(hours=4))"; then
+              if ! python3 -c "import json,datetime as d;v=d.datetime.fromisoformat(json.load(open('/tmp/vigia.json'))['visto']);assert d.datetime.now(d.timezone.utc)-v<d.timedelta(hours=4)" 2>/dev/null; then
                 N=$(GH_TOKEN="$GITHUB_TOKEN" gh issue list -R "$GITHUB_REPOSITORY" --app github-actions --state open --json title -q "[.[]|select(.title==\"$T\")]|length" || echo 1)
                 if [ "$N" = 0 ]; then GH_TOKEN="$GITHUB_TOKEN" gh issue create -R "$GITHUB_REPOSITORY" --title "$T" --body "Lleva más de 4 horas sin mirar los datos de Renfe. Mirar la pestaña Actions." --assignee "$GITHUB_REPOSITORY_OWNER" || true; fi
               fi
