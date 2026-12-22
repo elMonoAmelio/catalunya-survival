@@ -1,7 +1,7 @@
 # Vigía de las fuentes de datos (MonkiSoft): cada hora compara lo que publican Renfe y Rodalies con lo habitual y avisa de los cambios.
 # Nació el 22/12/2026: Renfe quitó el campo del retraso el 18/12 y tardamos cuatro días en enterarnos.
 #   vigia.py ESTADO.json  →  actualiza el estado y escribe avisos.json: [{"clave", "titulo", "texto"}] y resueltos.json: [clave]
-import json, sys, datetime, zoneinfo
+import json, sys, time, datetime, zoneinfo
 from fuentes import get
 
 TZ = zoneinfo.ZoneInfo('Europe/Madrid')
@@ -10,6 +10,7 @@ RODALIES = 'https://serveisgrs.rodalies.gencat.cat/api/'
 RAMA = 'https://raw.githubusercontent.com/elMonoAmelio/catalunya-survival/'
 MIN = 20          # con menos trenes (madrugada) no se compara nada
 SEGUIDAS = 2      # pasadas seguidas con el mismo cambio antes de avisar: un fallo suelto no molesta
+CAIDAS = 4        # si lo que pasa es que no responde, más: a veces solo no contesta a GitHub
 VALORES = ('currentStatus', 'scheduleRelationship')   # campos con valores fijos: un valor nuevo también es un cambio
 
 
@@ -50,10 +51,11 @@ def lee():
     F, mal = {}, {}
 
     def pide(nombre, url, saca):
-        try:
-            F[nombre] = saca(get(url))
-        except Exception as e:
-            mal[nombre] = str(e)[:200]
+        for _ in range(3):
+            try:
+                F[nombre] = saca(get(url, 40)); mal.pop(nombre, None); return
+            except Exception as e:
+                mal[nombre] = f'{type(e).__name__}: {e}'[:200]; time.sleep(5)
     rod = lambda d, k: [e for e in d['entity'] if ((e.get(k) or {}).get('trip') or {}).get('tripId', '').startswith('51')]
     pide('Renfe retrasos', RENFE + 'trip_updates.json', lambda d: rod(d, 'tripUpdate'))
     pide('Renfe posiciones', RENFE + 'vehicle_positions.json', lambda d: rod(d, 'vehicle'))
@@ -106,7 +108,7 @@ def revisa(E, F, mal, prop, red, tids):
         for x in sorted(set(a) - set(v)): vis[f'red|falta|{x}'] = (f'Renfe quita de {k}: {x}', 'Estaba en los horarios anteriores y ya no sale en los próximos 9 días.')
     # solo se avisa de lo que se repite; una vez por cambio
     seg = {c: E.get('seguidas', {}).get(c, 0) + 1 for c in vis}
-    nuevos = [dict(clave=c, titulo=vis[c][0], texto=vis[c][1]) for c, k in seg.items() if k >= SEGUIDAS and c not in av]
+    nuevos = [dict(clave=c, titulo=vis[c][0], texto=vis[c][1]) for c, k in seg.items() if k >= (CAIDAS if c.startswith('caida|') else SEGUIDAS) and c not in av]
     # resuelto: ya no se ve y su fuente sí se ha podido mirar
     mirado = lambda c: c.split('|')[0] not in mal and (c.split('|')[0] not in base or c.split('|')[0] in F and len(F[c.split('|')[0]]) >= 5)
     res = [c for c in av if c not in vis and mirado(c)]
