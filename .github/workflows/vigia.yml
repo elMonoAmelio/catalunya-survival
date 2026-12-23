@@ -3,7 +3,7 @@ name: Vigía de Renfe
 # repositorio (GitHub se lo manda por correo) y la cierra sola cuando vuelve a la normalidad.
 on:
   schedule:
-    - cron: '37 * * * *'
+    - cron: '37 * * * *'   # respaldo: quien lo lanza cada hora es stats.yml
   workflow_dispatch:
     inputs:
       prueba:

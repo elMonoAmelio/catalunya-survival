@@ -1,8 +1,9 @@
 # Pasa los avisos de vigia.py a incidencias de GitHub, que se los manda por correo al dueño del repositorio (MonkiSoft)
-#   vigia_avisa.py DIR   lee avisos.json, resueltos.json y estado.json de DIR
-import json, os, re, subprocess, sys
+#   vigia_avisa.py DIR         lee avisos.json, resueltos.json y estado.json de DIR
+#   vigia_avisa.py parado F    (desde stats.yml) avisa una sola vez si el vigía lleva más de 4 h sin mirar; F es su estado.json
+import datetime, json, os, re, subprocess, sys
 
-PARADO = 'El vigía de Renfe se ha parado'   # la abre stats.yml; si este guion se ejecuta, es que ha vuelto
+PARADO = 'El vigía de Renfe se ha parado'   # si este guion se ejecuta con DIR, es que ha vuelto
 
 
 def gh(*a):
@@ -23,10 +24,23 @@ def claves(cuerpo):
     return json.loads(m.group(1)) if m else []
 
 
+def incidencias():
+    """Las abiertas por el vigía. Con la lista normal: «gh issue list --app» no las encontraba y el aviso se repetía (22/12, 5 correos)."""
+    ruta = f"repos/{os.environ['GITHUB_REPOSITORY']}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100"
+    return json.loads(gh('api', ruta))
+
+
+def parado(f):
+    visto = datetime.datetime.fromisoformat(json.load(open(f))['visto'])
+    if datetime.datetime.now(datetime.timezone.utc) - visto < datetime.timedelta(hours=4) or any(i['title'] == PARADO for i in incidencias()):
+        return
+    gh('issue', 'create', '--title', PARADO, '--body', 'Lleva más de 4 horas sin mirar los datos de Renfe. Se cierra sola cuando vuelva.', '--assignee', os.environ['GITHUB_REPOSITORY_OWNER'])
+
+
 def main(d):
     lee = lambda n: json.load(open(os.path.join(d, n)))
     avisos, resueltos, siguen = lee('avisos.json'), dict(lee('resueltos.json')), lee('estado.json')['avisados']
-    abiertas = json.loads(gh('issue', 'list', '--app', 'github-actions', '--state', 'open', '--limit', '200', '--json', 'number,title,body'))
+    abiertas = incidencias()
     ya = {c for i in abiertas for c in claves(i['body'])}
     avisos = [a for a in avisos if a['clave'] not in ya]
     if avisos:
@@ -41,4 +55,4 @@ def main(d):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1])
+    parado(sys.argv[2]) if sys.argv[1] == 'parado' else main(sys.argv[1])

@@ -75,12 +75,12 @@ jobs:
                 if [ "$N" = "0" ]; then echo "Refresco de horarios ($2)"; GH_TOKEN="$GITHUB_TOKEN" gh workflow run rodalies.yml --ref main -R "$GITHUB_REPOSITORY" || true; fi
               fi
             done
-            # el vigía (vigia.yml) avisa de los cambios de Renfe; si es él quien se para, se avisa desde aquí
-            if [ $((i % 4)) = 1 ] && git fetch -q --depth=1 origin vigia && git show FETCH_HEAD:estado.json > /tmp/vigia.json; then
-              T="El vigía de Renfe se ha parado"
-              if ! python3 -c "import json,datetime as d;v=d.datetime.fromisoformat(json.load(open('/tmp/vigia.json'))['visto']);assert d.datetime.now(d.timezone.utc)-v<d.timedelta(hours=4)" 2>/dev/null; then
-                N=$(GH_TOKEN="$GITHUB_TOKEN" gh issue list -R "$GITHUB_REPOSITORY" --app github-actions --state open --json title -q "[.[]|select(.title==\"$T\")]|length" || echo 1)
-                if [ "$N" = 0 ]; then GH_TOKEN="$GITHUB_TOKEN" gh issue create -R "$GITHUB_REPOSITORY" --title "$T" --body "Lleva más de 4 horas sin mirar los datos de Renfe. Mirar la pestaña Actions." --assignee "$GITHUB_REPOSITORY_OWNER" || true; fi
+            # el vigía (vigia.yml) se lanza desde aquí cada hora: GitHub se salta casi todas sus tareas horarias (22/12: 3 de 17).
+            # Si aun así se para, se avisa una vez
+            if [ $((i % 4)) = 1 ]; then
+              GH_TOKEN="$GITHUB_TOKEN" gh workflow run vigia.yml --ref main -R "$GITHUB_REPOSITORY" || echo "vigía sin lanzar"
+              if git fetch -q --depth=1 origin vigia && git show FETCH_HEAD:estado.json > /tmp/vigia.json; then
+                GH_TOKEN="$GITHUB_TOKEN" GH_REPO="$GITHUB_REPOSITORY" python3 "$GITHUB_WORKSPACE/rodalies-build/vigia_avisa.py" parado /tmp/vigia.json || echo "vigía sin comprobar"
               fi
             fi
             # hasta la siguiente foto (15 min): dónde está cada tren cada 30 s, para el tiempo real de cada tramo
